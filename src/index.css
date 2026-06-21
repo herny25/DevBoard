@@ -1,0 +1,5 @@
+@import "tailwindcss";
+
+/* Por defecto la app es oscura (sin clase en <html>); la variante `light:`
+   activa la contraparte clara cuando se agrega la clase .light al <html>. */
+@custom-variant light (&:where(.light, .light *));

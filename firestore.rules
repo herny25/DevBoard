@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /users/{userId} {
+      allow read: if request.auth.uid == userId;
+      allow create: if request.auth.uid == userId;
+      allow update: if request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    match /boards/{boardId} {
+      // Un board con accessCode asignado es legible por cualquier autenticado.
+      // Esta regla no puede verificar que el cliente "conoce" el código correcto
+      // (Firestore Rules solo ve los datos del documento, no lo que se tipeó en
+      // un input): la privacidad real depende de que el código no se liste en
+      // ningún lado y solo se llegue a él si alguien lo comparte a propósito.
+      allow read: if request.auth != null &&
+        (resource.data.isPublic == true ||
+         request.auth.uid in resource.data.members ||
+         request.auth.uid == resource.data.ownerId ||
+         resource.data.accessCode is string);
+      allow create: if request.auth != null &&
+        request.auth.uid == request.resource.data.ownerId;
+      allow update: if request.auth != null &&
+        (request.auth.uid == resource.data.ownerId ||
+         // Autoservicio: cualquier autenticado puede unirse a un board público
+         // o a uno con código de invitación, agregándose a members/memberNames,
+         // sin tocar ningún otro campo.
+         ((resource.data.isPublic == true || resource.data.accessCode is string) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames', 'updatedAt']) &&
+          request.resource.data.members.size() == resource.data.members.size() + 1 &&
+          request.auth.uid in request.resource.data.members &&
+          request.resource.data.memberNames.size() == resource.data.memberNames.size() + 1 &&
+          request.resource.data.memberNames[request.auth.uid] is string) ||
+         // Salir del board: un member se quita a sí mismo de members/moderators/memberNames.
+         // El tamaño debe bajar exactamente en 1 y el propio uid debe desaparecer de members,
+         // así nadie puede aprovechar esta rama para quitar a otra persona.
+         (request.auth.uid in resource.data.members &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'moderators', 'memberNames', 'updatedAt']) &&
+          request.resource.data.members.size() == resource.data.members.size() - 1 &&
+          !(request.auth.uid in request.resource.data.members)));
+      allow delete: if request.auth != null &&
+        request.auth.uid == resource.data.ownerId;
+
+      match /cards/{cardId} {
+        allow read: if request.auth != null &&
+          (get(/databases/$(database)/documents/boards/$(boardId)).data.isPublic == true ||
+           request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.members ||
+           request.auth.uid == get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId);
+        allow create: if request.auth != null &&
+          (request.auth.uid == get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId ||
+           request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.members) &&
+          request.auth.uid == request.resource.data.authorId;
+        allow update: if request.auth != null &&
+          (request.auth.uid == resource.data.authorId ||
+           request.auth.uid == get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId ||
+           request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.moderators);
+        allow delete: if request.auth != null &&
+          (request.auth.uid == resource.data.authorId ||
+           request.auth.uid == get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId ||
+           request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.moderators);
+
+        match /replies/{replyId} {
+          allow read: if request.auth != null;
+          allow create: if request.auth != null &&
+            (request.auth.uid == get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId ||
+             request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.members) &&
+            (request.resource.data.authorId == request.auth.uid ||
+             (request.resource.data.authorId == "ai-tutor" && request.resource.data.isAI == true));
+          allow update: if request.auth != null &&
+            (request.auth.uid == resource.data.authorId ||
+             request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.moderators);
+          allow delete: if request.auth != null &&
+            (request.auth.uid == resource.data.authorId ||
+             request.auth.uid in get(/databases/$(database)/documents/boards/$(boardId)).data.moderators);
+        }
+      }
+    }
+  }
+}
